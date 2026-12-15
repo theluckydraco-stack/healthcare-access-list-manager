@@ -1,126 +1,75 @@
 # Healthcare Access List Manager (hACL)
 
-[![hACL CI](https://github.com/theluckydraco-stack/python-in-google-cybersecurity-certificate/actions/workflows/hacl-ci.yml/badge.svg)](https://github.com/theluckydraco-stack/python-in-google-cybersecurity-certificate/actions/workflows/hacl-ci.yml)
+hACL is a Python tool that automates the management of IP allow lists used to restrict network access.
 
-hACL is a local Python access-governance tool that validates and applies approved IPv4 allow-list changes. It separates validation from persistence, returns structured results, uses recoverable atomic updates, and records each meaningful transaction as JSON Lines audit data.
+It processes approved additions and removals, validates IP addresses and records changes for auditing. The tool also handles interrupted updates to maintain consistency between the allow list and its audit records.
 
-This project remains inside the original Google Cybersecurity Professional Certificate repository so its development history is preserved.
+Developed using a simulated healthcare environment, hACL can support routine access reviews and incident response workflows.
 
-## Why this project exists
+## Features
 
-The original certificate exercise removed IP addresses from an allow list. hACL develops that exercise into a testable access-governance workflow with explicit failure handling and auditable additions, removals, cleanup, and rejected requests.
+- Add and remove IP addresses from an allow list.
+- Validate IPv4 addresses and remove duplicate entries.
+- Reject conflicting addition and removal requests.
+- Record changes and validation results in JSON Lines (JSONL) audit logs.
+- Use atomic file replacement to prevent partially written allow lists.
+- Recover interrupted updates using SHA-256 hashes.
+- Support command-line execution and integration through a Python API.
 
-hACL is not a HIDS or ITDR detector. Detection, identity correlation, integrity monitoring, and MITRE ATT&CK content belong in the separate `hACL-ITDR Detector` project.
+## How It Works
 
-## Engineering properties
+hACL validates the input files and calculates the required changes before modifying the allow list.
 
-- Strict IPv4 validation using Python's standard-library `ipaddress.IPv4Address`
-- Rejection of IPv6, CIDR notation, malformed values, out-of-range octets, and ambiguous leading-zero notation
-- Stable de-duplication with per-source duplicate counts
-- Explicit conflict rejection when the same IP appears in both addition and removal requests
-- Structured `UpdateResult` return value
-- Atomic file replacement using a staged temporary file and `os.replace`
-- Recoverable two-phase audit workflow: `prepared` then `committed`
-- SHA-256 before/after hashes for transaction reconciliation
-- JSON Lines audit records suitable for later parsing
-- CLI arguments for all input and audit paths
-- Unit and integration tests covering normal, edge, and failure paths
-- GitHub Actions checks across supported Python versions
+When a transaction requires auditing, hACL first writes a `prepared` audit record containing the proposed changes and the SHA-256 hashes of the original and intended allow-list states. It replaces the allow list if changes are needed, then marks the transaction as `committed`.
 
-## Project layout
-
-```text
-healthcare_access_list_manager/
-├── data/
-│   ├── allow_list.txt
-│   ├── remove_list.txt
-│   └── add_list.txt
-├── tests/
-│   └── test_healthcare_acl.py
-├── CHANGELOG.md
-├── hACL.py
-├── pyproject.toml
-└── README.md
-```
-
-The runtime audit file is `data/audit_log.jsonl` and is intentionally excluded from version control.
-
-## Transaction model
+If execution is interrupted, hACL compares the current allow-list hash against the recorded hashes on the next run. A match with the updated state marks the transaction as `committed_recovered`; a match with the original state alone marks it as `aborted_recovered`. If neither matches, processing stops for manual review.
 
 ```mermaid
 flowchart TD
-    A[Read input files] --> B[Validate IPv4 entries]
-    B --> C[De-duplicate each source]
-    C --> D{Add/remove conflict?}
-    D -- Yes --> E[Reject transaction]
-    D -- No --> F[Calculate final allow list]
-    F --> G[Write prepared JSONL audit event]
-    G --> H[Atomically replace allow list]
-    H --> I[Mark audit event committed]
-    I --> J[Return structured UpdateResult]
+    A[Recover any pending transaction] --> B[Read and validate input files]
+    B --> C[Remove duplicate entries]
+    C --> D{Conflicting requests?}
+    D -->|Yes| E[Reject transaction]
+    D -->|No| F[Calculate changes]
+    F --> G{Audit activity?}
+    G -->|No| H[Return result without writing]
+    G -->|Yes| I[Write prepared audit record]
+    I --> J{Allow list changed?}
+    J -->|Yes| K[Atomically replace allow list]
+    J -->|No| L[Mark audit record committed]
+    K --> L
+    L --> M[Return result]
 ```
 
-The audit event is written with `status: prepared` before the allow list is replaced. If execution stops between those steps, the next run compares the current allow-list hash with the event's before/after hashes and marks the event as either `committed_recovered` or `aborted_recovered`. A hash that matches neither state stops processing for manual review.
+In the following test, a simulated audit write failure occurred after the allow list was replaced. Recovery identified the completed update and reconciled the audit record.
 
-## Requirements
+![Simulated audit write failure and successful transaction recovery](assets/images/transaction-recovery.png)
 
-- Python 3.12 or later
-- No runtime dependencies outside the Python standard library
+## Installation
 
-Development checks use `pytest`, `pytest-cov`, `ruff`, and `mypy`.
+hACL requires Python 3.12 or later and has no external runtime dependencies. No installation is required to run the script directly.
 
-## Installation for development
-
-From the repository root:
+From the project directory:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python3 -m pip install --upgrade pip
-python3 -m pip install -e "projects/healthcare_access_list_manager[dev]"
-```
-
-On Windows PowerShell, activate the environment with:
-
-```powershell
-.venv\Scripts\Activate.ps1
-```
-
-## Input files
-
-Each input file contains one IPv4 address per line.
-
-| File | Purpose |
-|---|---|
-| `allow_list.txt` | Current approved addresses |
-| `remove_list.txt` | Addresses approved for removal |
-| `add_list.txt` | Addresses approved for addition |
-
-Example:
-
-```text
-192.168.1.10
-10.20.30.40
-172.16.5.12
-```
-
-## Run with default paths
-
-```bash
-cd projects/healthcare_access_list_manager
 python3 hACL.py
 ```
 
-Default paths:
+This modifies the supplied allow-list file in place. Use a working copy of the sample data to repeat the original example.
 
-```text
-data/allow_list.txt
-data/remove_list.txt
-data/add_list.txt
-data/audit_log.jsonl
-```
+## Usage
 
-## Run with explicit paths
+hACL processes three input files:
+
+| File | Description |
+|---|---|
+| `allow_list.txt` | Currently authorised IP addresses. |
+| `remove_list.txt` | IP addresses approved for removal. |
+| `add_list.txt` | IP addresses approved for addition. |
+
+Sample inputs are provided in the `data/` directory. Each file contains whitespace-separated IPv4 addresses, typically one per line.
+
+To specify custom file paths:
 
 ```bash
 python3 hACL.py \
@@ -130,124 +79,70 @@ python3 hACL.py \
   --audit data/audit_log.jsonl
 ```
 
-Print the returned result as JSON:
+To return results in JSON format:
 
 ```bash
 python3 hACL.py --json
 ```
 
-## Python API
+For available command-line options:
+
+```bash
+python3 hACL.py --help
+```
+
+### Python API
+
+hACL can also be imported into other Python applications.
 
 ```python
-from pathlib import Path
-
 from hACL import update_allow_list
 
 result = update_allow_list(
-    allow_file=Path("data/allow_list.txt"),
-    remove_file=Path("data/remove_list.txt"),
-    add_file=Path("data/add_list.txt"),
-    audit_file=Path("data/audit_log.jsonl"),
+    allow_file="data/allow_list.txt",
+    remove_file="data/remove_list.txt",
+    add_file="data/add_list.txt",
+    audit_file="data/audit_log.jsonl",
 )
 
-print(result.added_ips)
-print(result.removed_ips)
-print(result.changed)
+print(result.to_dict())
 ```
 
-`UpdateResult` distinguishes:
+## Example
 
-- Successfully added addresses
-- Successfully removed addresses
-- Removal requests that were not present
-- Addition requests that were already present
-- Invalid entries grouped by source
-- Duplicate counts grouped by source
-- Whether allow-list cleanup occurred
-- Before and after SHA-256 hashes
-- Audit event identifier and status
+Running hACL against the supplied healthcare access review data removed 14 addresses and added 10, reducing the allow list from 90 to 86 addresses.
 
-## Audit event
+![hACL execution results using the sample healthcare access review data](assets/images/example-output.png)
 
-Each meaningful run writes one JSON object per line.
+Invalid addresses and duplicate requests were excluded from processing. Requests to remove absent addresses or add existing addresses were recorded in the audit log alongside the applied changes, timestamps, transaction status and state hashes.
 
-```json
-{
-  "schema_version": 1,
-  "event_id": "5cae4df0-01aa-4c55-a718-88d5f7db7079",
-  "timestamp_utc": "2026-07-25T14:30:45+00:00",
-  "status": "committed",
-  "original_count": 3,
-  "final_count": 3,
-  "changed": true,
-  "removed_ips": ["10.0.0.5"],
-  "added_ips": ["172.16.0.1"],
-  "not_found_removals": [],
-  "already_present_additions": [],
-  "duplicate_counts": {
-    "allow": 0,
-    "remove": 0,
-    "add": 0,
-    "total": 0
-  }
-}
-```
+## Testing
 
-The actual event also includes invalid entries, file names, allow-list cleanup state, completion time, and before/after hashes.
-
-## Test and quality checks
-
-From the project directory:
+Install the development dependencies in a virtual environment and run the test suite from the project directory:
 
 ```bash
-python3 -m pytest --cov=hACL --cov-report=term-missing
-ruff check hACL.py tests
-mypy hACL.py
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -e ".[dev]"
+python3 -m pytest
 ```
 
-The current hardened test suite contains 20 tests and produced 93% statement coverage in local verification.
+The test suite covers input validation, access-list updates, file handling failures and transaction recovery. All 20 tests passed on Python 3.13.5, with 93% statement coverage and 91.11% combined statement and branch coverage.
 
-## Security decisions
+![Pytest results showing 20 passing tests and 91.11% combined coverage](assets/images/test-results.png)
 
-- Input files are treated as approved change requests, not as trusted data.
-- A missing, unreadable, or non-UTF-8 input file stops the transaction.
-- The same address cannot be added and removed in one transaction.
-- Duplicate values are counted by source but are not repeated in audit data.
-- The complete allow list is not copied into the audit log.
-- Before/after hashes permit transaction reconciliation without logging the full list.
-- Corrupt JSONL audit data blocks further changes instead of being silently ignored.
-- Importing `hACL.py` does not execute the update workflow.
+Continuous integration in the [original repository](https://github.com/theluckydraco-stack/python-security-engineering-portfolio/actions/runs/30162813258) covers Python 3.12 and 3.13.
 
-## Scope and limitations
+## Limitations
 
-- IPv4 only; IPv6 and CIDR ranges are deliberately unsupported.
-- Local file-based workflow; no authentication, API, database, or web interface.
-- The JSONL audit file is rewritten atomically for each event. This is suitable for a small local project but is not intended as a high-volume logging system.
-- IP addresses are technical identifiers, but real healthcare environments may classify related network data as sensitive. Production deployment would require an organisation-specific data-handling assessment.
-- hACL manages approved access-list changes; it does not detect attacks.
+- Supports IPv4 addresses only; CIDR ranges are not supported.
+- Manages local allow-list files without directly configuring firewalls or other network security systems.
+- Assumes access requests have been approved before processing; subnet policy and requester authorisation are not checked.
+- Designed for sequential execution; concurrent updates are not supported.
+- SHA-256 hashes support transaction recovery but do not protect audit records against tampering.
 
-## Baseline preservation
+## Acknowledgements
 
-The pre-hardening implementation is preserved on:
+hACL builds on an IP allow-list management exercise from the Google Cybersecurity Professional Certificate, extending it to support access additions, stricter input validation, transaction recovery and structured audit logging.
 
-```text
-archive/hacl-v1-baseline-2026-07-25
-```
-
-Development of this hardened version occurs on:
-
-```text
-feature/hacl-v1-hardening
-```
-
-## Next project
-
-`hACL-ITDR Detector` will build on this access-governance foundation with:
-
-- Password-spray detection
-- Employee and identity correlation
-- Allow-list integrity monitoring
-- Structured security alerts
-- MITRE ATT&CK T1110.003 mapping
-- Sigma and Microsoft Sentinel KQL drafts
-- Investigation evidence and incident reporting
+See the [changelog](CHANGELOG.md) for development history. The project is distributed under the MIT licence.
