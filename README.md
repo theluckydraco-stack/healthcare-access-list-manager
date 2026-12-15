@@ -131,7 +131,7 @@ The test suite covers input validation, access-list updates, file handling failu
 
 ![Pytest results showing 20 passing tests and 91.11% combined coverage](assets/images/test-results.png)
 
-Continuous integration in the [original repository](https://github.com/theluckydraco-stack/python-security-engineering-portfolio/actions/runs/30162813258) covers Python 3.12 and 3.13.
+Continuous integration runs on Python 3.12 and 3.13 through [GitHub Actions](https://github.com/theluckydraco-stack/healthcare-access-list-manager/actions/workflows/hacl-ci.yml).
 
 ## Limitations
 
